@@ -19,7 +19,9 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.astra.recorder.R
+import com.astra.recorder.overlay.BubbleOverlay
 import com.astra.recorder.permissions.PermissionHelper
+import com.astra.recorder.settings.SettingsStore
 
 class RecordingService : Service() {
     companion object {
@@ -46,6 +48,7 @@ class RecordingService : Service() {
     private var startedAt = 0L
     private var countdownLeft = 0
     private var destroyed = false
+    private var bubble: BubbleOverlay? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -163,6 +166,7 @@ class RecordingService : Service() {
             RecordingState.status = RecStatus.Recording
             startedAt = SystemClock.elapsedRealtime()
             handler.post(ticker)
+            showBubble()
         } catch (ex: Exception) {
             fail(ex.message ?: "شروع ضبط ناموفق بود.")
         }
@@ -181,6 +185,7 @@ class RecordingService : Service() {
             }
             RecStatus.Recording -> {
                 RecordingState.status = RecStatus.Stopping
+                hideBubble()
                 engine?.stop()
             }
             RecStatus.Idle -> {
@@ -194,6 +199,7 @@ class RecordingService : Service() {
     private fun finishUp(uri: Uri?, fileName: String?) {
         if (destroyed) return
         handler.removeCallbacks(ticker)
+        hideBubble()
         engine = null
         projection = null
         if (uri != null) {
@@ -207,7 +213,27 @@ class RecordingService : Service() {
         stopSelf()
     }
 
+    private fun showBubble() {
+        if (!SettingsStore(this).bubbleEnabled) return
+        val shown = PermissionHelper.overlay(this) && run {
+            // Posted so the tapped view finishes its click before the windows are removed on stop.
+            val overlay = BubbleOverlay(this) { handler.post { handleStop() } }
+            bubble = overlay
+            overlay.show()
+        }
+        if (!shown) {
+            val msg = "حباب شناور نمایش داده نشد؛ مجوز «نمایش روی سایر برنامه‌ها» را بررسی کنید."
+            RecordingState.notice = listOfNotNull(RecordingState.notice, msg).joinToString(" ")
+        }
+    }
+
+    private fun hideBubble() {
+        bubble?.dismiss()
+        bubble = null
+    }
+
     private fun fail(message: String) {
+        hideBubble()
         RecordingState.error = message
         try { projection?.stop() } catch (e: Exception) { }
         projection = null
@@ -242,6 +268,7 @@ class RecordingService : Service() {
     override fun onDestroy() {
         destroyed = true
         handler.removeCallbacksAndMessages(null)
+        hideBubble()
         // Best effort: finalize the MP4 if the system destroys the service mid-recording.
         engine?.stop(blocking = true)
         engine = null

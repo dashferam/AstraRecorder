@@ -24,7 +24,9 @@ data class StudioConfig(
     val compAmount: Float = 1f,
     val deEssAmount: Float = 1f,
     val ceilingDb: Float = -1f,
-    val gateThrDb: Float = -55f
+    val gateThrDb: Float = -55f,
+    val exciter: Boolean = false,
+    val exciterAmount: Float = 0.5f
 )
 
 object StudioPresets {
@@ -45,7 +47,7 @@ class StudioChain(c: StudioConfig, sampleRate: Int = 44100) {
     init {
         val sr = sampleRate.toDouble()
         val p = StudioPresets.all[c.preset] ?: StudioPresets.all.getValue("natural")
-        if (c.wind) stages.add(BiquadStage(Biquad.design(Biquad.Kind.HighPass, 140.0, 0.5, 0.0, sr)))
+        if (c.wind) stages.add(BiquadStage(Biquad.design(Biquad.Kind.HighPass, 100.0, 0.7071, 0.0, sr)))
         if (c.eq) stages.add(BiquadStage(Biquad.design(Biquad.Kind.HighPass, p.hpf, 0.7071, 0.0, sr)))
         if (c.gate) stages.add(NoiseGate(c.gateThrDb.toDouble(), sr = sr))
         if (c.eq) {
@@ -54,6 +56,7 @@ class StudioChain(c: StudioConfig, sampleRate: Int = 44100) {
             stages.add(BiquadStage(Biquad.design(Biquad.Kind.Peak, 3300.0, 0.9, p.presence + c.presenceDb, sr)))
             stages.add(BiquadStage(Biquad.design(Biquad.Kind.HighShelf, 10500.0, 0.7, p.air + c.airDb, sr)))
         }
+        if (c.exciter) stages.add(Exciter(c.exciterAmount.toDouble().coerceIn(0.0, 1.0), sr))
         if (c.deEsser) stages.add(DeEsser(p.deEss + (1.0 - c.deEssAmount) * 10.0, 4.0, sr = sr))
         if (c.ai) stages.add(Leveler(sr = sr))
         if (c.comp) {

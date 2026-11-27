@@ -101,11 +101,13 @@ impl Stage for Limiter {
     fn process(&mut self, buf: &mut [f64]) {
         let len = self.delay.len();
         for v in buf.iter_mut() {
+            let x = *v;
             let d = self.delay[self.pos];
-            self.delay[self.pos] = *v;
-            self.peaks[self.pos] = v.abs();
+            // the peak window must include the delayed sample itself (still in peaks[pos]) and all newer ones
+            let peak = self.peaks.iter().cloned().fold(x.abs(), f64::max);
+            self.delay[self.pos] = x;
+            self.peaks[self.pos] = x.abs();
             self.pos = (self.pos + 1) % len;
-            let peak = self.peaks.iter().cloned().fold(0.0, f64::max);
             let tgt = if peak <= self.ceil { 1.0 } else { self.ceil / peak };
             let c = if tgt < self.gain { self.ca } else { self.cr };
             self.gain = c * self.gain + (1.0 - c) * tgt;
@@ -162,6 +164,9 @@ impl Stage for Leveler {
                 let want = self.max_up.min(self.max_down.max(self.target_db - 20.0 * rms.log10()));
                 let c = if want < self.gdb { self.ca } else { self.cr };
                 self.gdb = c * self.gdb + (1.0 - c) * want;
+            } else {
+                // pause / noise floor: relax toward unity instead of keeping the last boost on the noise
+                self.gdb *= self.cr;
             }
             *v *= 10f64.powf(self.gdb / 20.0);
         }

@@ -33,9 +33,11 @@ object VoiceLab {
         try {
             r.startRecording()
             var off = 0
+            var zeros = 0
             while (off < total) {
                 val c = r.read(out, off, minOf(2048, total - off))
                 if (c < 0) return null
+                if (c == 0) { if (++zeros > 200) return null; Thread.sleep(5) } else zeros = 0
                 off += c
             }
         } catch (e: Exception) {
@@ -48,9 +50,8 @@ object VoiceLab {
     }
 
     fun processed(orig: ShortArray, s: SettingsStore): ShortArray {
-        val noise = VoiceChainFactory.noiseConfig(s)
         val p = VoiceChainFactory.create(s) ?: return orig.copyOf()
-        val latency = if (noise != null && noise.strength >= 0.01f) NoiseSuppressor.N else 0
+        val latency = p.latencySamples
         val padded = ShortArray(orig.size + latency + 2048)
         System.arraycopy(orig, 0, padded, 0, orig.size)
         val block = ShortArray(1024)
@@ -86,16 +87,18 @@ object VoiceLab {
 
     fun stopPlayback() { stopFlag = true }
 
-    /** Blocking playback; call from a background thread. */
-    fun play(x: ShortArray) {
+    /** Blocking playback; call from a background thread. Returns false when the device could not play it. */
+    fun play(x: ShortArray): Boolean {
         stopFlag = false
-        val min = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val t = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(SR).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setBufferSizeInBytes(max(min, 8192))
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        val t = try {
+            val min = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(SR).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setBufferSizeInBytes(max(min, 8192))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        } catch (e: Exception) { return false }
         try {
             t.play()
             var off = 0
@@ -104,10 +107,18 @@ object VoiceLab {
                 if (c < 0) break
                 off += c
             }
-            if (!stopFlag) Thread.sleep(150)
+            if (stopFlag) {
+                // Stop button: cut the audio immediately instead of letting the buffered tail finish
+                try { t.pause(); t.flush() } catch (e: Exception) { }
+            } else {
+                // wait until everything written has actually been played (a fixed sleep clipped the end on big buffers)
+                val end = System.currentTimeMillis() + 1500
+                while (t.playbackHeadPosition < x.size && System.currentTimeMillis() < end && !stopFlag) Thread.sleep(10)
+            }
         } finally {
             try { t.stop() } catch (e: Exception) { }
             t.release()
         }
+        return true
     }
 }

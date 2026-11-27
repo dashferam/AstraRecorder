@@ -10,6 +10,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,16 +54,21 @@ fun StudioScreenV3(s: SettingsStore, onBack: () -> Unit) {
         if (RecordingState.status != RecStatus.Idle) { labMsg = "هنگام ضبط صفحه، تست صدا ممکن نیست."; return }
         busy = "rec"; labMsg = "در حال ضبط ۵ ثانیه… صحبت کنید."
         scope.launch {
-            val rec = withContext(Dispatchers.IO) { VoiceLab.record() }
-            if (rec == null) {
-                labMsg = "ضبط میکروفن ممکن نشد."
-            } else {
-                val proc = withContext(Dispatchers.Default) { VoiceLab.processed(rec, s) }
-                original = rec; processed = proc
-                statsA = VoiceLab.stats(rec); statsB = VoiceLab.stats(proc)
-                labMsg = "آماده: نسخه اصلی و پردازش‌شده را مقایسه کنید."
+            try {
+                val rec = withContext(Dispatchers.IO) { VoiceLab.record() }
+                if (rec == null) {
+                    labMsg = "ضبط میکروفن ممکن نشد."
+                } else {
+                    val proc = withContext(Dispatchers.Default) { VoiceLab.processed(rec, s) }
+                    original = rec; processed = proc
+                    statsA = VoiceLab.stats(rec); statsB = VoiceLab.stats(proc)
+                    labMsg = "آماده: نسخه اصلی و پردازش‌شده را مقایسه کنید."
+                }
+            } catch (e: Exception) {
+                labMsg = "تست صدا ناموفق بود."
+            } finally {
+                busy = ""
             }
-            busy = ""
         }
     }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -72,12 +78,28 @@ fun StudioScreenV3(s: SettingsStore, onBack: () -> Unit) {
         if (x == null) return
         busy = "play"
         scope.launch {
-            withContext(Dispatchers.IO) { VoiceLab.play(x) }
-            busy = ""
+            try {
+                val ok = withContext(Dispatchers.IO) { VoiceLab.play(x) }
+                if (!ok) labMsg = "پخش صدا روی این دستگاه ممکن نشد."
+            } catch (e: Exception) {
+                labMsg = "پخش صدا ناموفق بود."
+            } finally {
+                busy = ""
+            }
         }
     }
 
+    DisposableEffect(Unit) { onDispose { VoiceLab.stopPlayback() } }
+
     ScreenScaffold("Studio Voice", onBack) {
+        SectionCard("ASTRA ENHANCE VOICE") {
+            SwitchRow("Enhance Voice", "حذف صدای مزاحم و صدای شفاف‌تر و استودیویی‌تر برای میکروفن", s.enhEnabled) { s.enhEnabled = it }
+            SliderRow("شدت Enhance", s.enhStrength, 0f..1f, pct(s.enhStrength), s.enhEnabled) { s.enhStrength = it }
+            SwitchRow("حذف صدای دست‌زدن به گوشی و باد", "ضربه، غلتیدن گوشی، لرزش، باد", s.enhHandling, s.enhEnabled) { s.enhHandling = it }
+            SwitchRow("حذف خاراندن و خش‌خش", "خاراندن سر، لباس، مو، ضربه‌های کوچک", s.enhScratch, s.enhEnabled) { s.enhScratch = it }
+            SwitchRow("صدای استودیویی (طنین و هوا)", "اکولایزر و اکسایتر ملایم؛ جایگزین میکروفن گران نیست", s.enhTone, s.enhEnabled) { s.enhTone = it }
+            NoteText("با فعال بودن این گزینه، حذف نویز هم خودکار روشن می‌شود و صدا حدود ۳۵ میلی‌ثانیه تأخیر پیدا می‌کند. با «تست صدا» پایین نتیجه را روی گوشی خودتان بسنجید.")
+        }
         SectionCard("ASTRA STUDIO VOICE PRO") {
             SwitchRow("فعال‌سازی صدای استودیویی", "روی صدای میکروفن اعمال می‌شود", s.studioEnabled) { s.studioEnabled = it }
         }

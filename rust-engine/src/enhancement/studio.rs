@@ -47,7 +47,7 @@ impl StudioChain {
     pub fn new(c: StudioConfig, sr: f64) -> StudioChain {
         let p = preset(c.preset);
         let mut stages: Vec<Box<dyn Stage + Send>> = Vec::new();
-        if c.wind { stages.push(Box::new(BiquadStage(Biquad::design(Kind::HighPass, 140.0, 0.5, 0.0, sr)))); }
+        if c.wind { stages.push(Box::new(BiquadStage(Biquad::design(Kind::HighPass, 100.0, 0.7071, 0.0, sr)))); }
         if c.eq { stages.push(Box::new(BiquadStage(Biquad::design(Kind::HighPass, p.hpf, 0.7071, 0.0, sr)))); }
         if c.gate { stages.push(Box::new(NoiseGate::new(c.gate_thr_db as f64, -30.0, sr))); }
         if c.eq {

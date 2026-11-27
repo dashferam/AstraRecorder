@@ -7,6 +7,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 fun interface Stage {
     fun process(buf: DoubleArray, n: Int)
@@ -90,12 +91,14 @@ class Limiter(ceilDb: Double, lookMs: Double = 1.5, relMs: Double = 60.0, sr: Do
 
     override fun process(buf: DoubleArray, n: Int) {
         for (i in 0 until n) {
+            val x = buf[i]
             val d = delay[pos]
-            delay[pos] = buf[i]
-            peaks[pos] = abs(buf[i])
-            pos = (pos + 1) % len
-            var peak = 0.0
+            // the peak window must contain the delayed sample d itself (still stored in peaks[pos]) plus every newer one
+            var peak = abs(x)
             for (p in peaks) if (p > peak) peak = p
+            delay[pos] = x
+            peaks[pos] = abs(x)
+            pos = (pos + 1) % len
             val tgt = if (peak <= ceil) 1.0 else ceil / peak
             val c = if (tgt < gain) ca else cr
             gain = c * gain + (1 - c) * tgt
@@ -146,8 +149,24 @@ class Leveler(private val targetDb: Double = -20.0, private val maxUp: Double = 
                 val want = min(maxUp, max(maxDown, targetDb - 20.0 * log10(rms)))
                 val c = if (want < gdb) ca else cr
                 gdb = c * gdb + (1 - c) * want
+            } else {
+                // pause / noise floor: slowly return to unity instead of keeping the last (up to +9 dB) boost on the noise
+                gdb = cr * gdb
             }
             buf[i] = v * 10.0.pow(gdb / 20.0)
+        }
+    }
+}
+
+/** Gentle "air" exciter: soft-saturates the band above ~3.5 kHz and adds only the harmonic residue, so quiet signals are untouched. */
+class Exciter(private val amount: Double, sr: Double = 44100.0) : Stage {
+    private val hp = Biquad.design(Biquad.Kind.HighPass, 3500.0, 0.7071, 0.0, sr)
+
+    override fun process(buf: DoubleArray, n: Int) {
+        for (i in 0 until n) {
+            val v = buf[i]
+            val band = hp.process(v)
+            buf[i] = v + amount * (tanh(4.0 * band) * 0.25 - band)
         }
     }
 }

@@ -61,4 +61,74 @@ class DspTest {
             assertTrue(x.all { it.isFinite() && abs(it) <= 0.9 })
         }
     }
+
+    @Test fun levelerReleasesBoostDuringPauses() {
+        val sr = 44100
+        val x = DoubleArray(sr * 6) { if (it < sr * 3) 0.02 * sin(2 * PI * 200 * it / sr) else rnd() * 0.003 }
+        Leveler().process(x, x.size)
+        // gain applied to the noise right after speech vs. 3 s later: it must have relaxed
+        val early = rms(x, sr * 3 + 100, sr * 3 + 4100) / 0.0017
+        val late = rms(x, sr * 6 - 4100, sr * 6 - 100) / 0.0017
+        assertTrue(late < early)
+    }
+
+    @Test fun limiterKeepsIsolatedPeakBelowCeiling() {
+        val x = DoubleArray(8000); x[4000] = 3.0; x[4001] = -2.5
+        Limiter(-1.0).process(x, x.size)
+        assertTrue(x.maxOf { abs(it) } <= Math.pow(10.0, -1.0 / 20) + 1e-9)
+    }
+
+    // ---- Enhance Voice ----
+    private fun taper(x: DoubleArray, amp: Double): DoubleArray {
+        val pk = x.maxOf { abs(it) }
+        return DoubleArray(x.size) { x[it] / pk * amp * sqrt(sin(PI * (it + 0.5) / x.size)) }
+    }
+    private fun vowel(f0: Double, n: Int, amp: Double): DoubleArray {
+        val x = DoubleArray(n)
+        var k = 1
+        while (k * f0 < 4000.0) { for (i in 0 until n) x[i] += sin(2 * PI * f0 * k * i / 44100.0 + k) / k; k++ }
+        return taper(x, amp)
+    }
+    private fun thump(n: Int, amp: Double): DoubleArray {
+        val x = DoubleArray(n) { rnd() }
+        val a = Biquad.design(Biquad.Kind.LowPass, 150.0, 0.7071, 0.0, 44100.0)
+        val b = Biquad.design(Biquad.Kind.LowPass, 150.0, 0.7071, 0.0, 44100.0)
+        a.process(x, n); b.process(x, n)
+        return taper(x, amp)
+    }
+    private fun rustle(n: Int, amp: Double): DoubleArray {
+        val x = DoubleArray(n) { rnd() }
+        Biquad.design(Biquad.Kind.HighPass, 400.0, 0.7071, 0.0, 44100.0).process(x, n)
+        Biquad.design(Biquad.Kind.LowPass, 6000.0, 0.7071, 0.0, 44100.0).process(x, n)
+        return taper(x, amp)
+    }
+
+    @Test fun enhanceVoiceKeepsSpeechAndRemovesHandlingAndScratch() {
+        val sr = 44100
+        val x = DoubleArray(sr * 8) { rnd() * 0.003 }
+        fun put(at: Double, y: DoubleArray) { val o = (at * sr).toInt(); for (i in y.indices) x[o + i] += y[i] }
+        put(1.0, vowel(120.0, (0.6 * sr).toInt(), 0.1))
+        put(2.6, thump((0.25 * sr).toInt(), 0.25))
+        put(3.2, rustle((0.5 * sr).toInt(), 0.12))
+        put(5.0, vowel(120.0, (0.8 * sr).toInt(), 0.1))
+        val inp = x.copyOf()
+        VoiceEnhancer(EnhanceConfig(strength = 0.8f)).process(x, x.size)
+        assertTrue(x.all { it.isFinite() })
+        val lat = VoiceEnhancer.LATENCY
+        fun change(a: Double, b: Double): Double {
+            val s0 = (a * sr).toInt(); val e0 = (b * sr).toInt()
+            return db(rms(x, s0 + lat, e0 + lat)) - db(rms(inp, s0, e0))
+        }
+        assertTrue(abs(change(1.1, 1.5)) < 1.5)   // speech untouched
+        assertTrue(abs(change(5.1, 5.7)) < 1.5)
+        assertTrue(change(2.65, 2.8) < -10.0)     // handling thump
+        assertTrue(change(3.3, 3.6) < -8.0)       // scratch / rustle
+    }
+
+    @Test fun exciterAddsNothingToQuietSignals() {
+        val x = DoubleArray(44100) { 0.001 * sin(2 * PI * 6000 * it / 44100.0) }
+        val ref = x.copyOf()
+        Exciter(0.5).process(x, x.size)
+        for (i in 20000 until 44100) assertEquals(ref[i], x[i], 1e-5)
+    }
 }

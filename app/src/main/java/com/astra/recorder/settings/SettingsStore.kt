@@ -57,6 +57,13 @@ class SettingsStore(context: Context) {
     var stCeiling by PrefState(prefs, "st_ceiling", -1f)
     var stGateThr by PrefState(prefs, "st_gate_thr", -55f)
 
+    // Enhance Voice (handling / wind / scratch removal + studio tone)
+    var enhEnabled by PrefState(prefs, "enh_enabled", false)
+    var enhStrength by PrefState(prefs, "enh_strength", 0.7f)
+    var enhHandling by PrefState(prefs, "enh_handling", true)
+    var enhScratch by PrefState(prefs, "enh_scratch", true)
+    var enhTone by PrefState(prefs, "enh_tone", true)
+
     companion object {
         val AUDIO_MODES = listOf("فقط صدای سیستم", "صدای سیستم و میکروفن", "فقط میکروفن", "بدون صدا")
         val BITRATES = listOf("کم (فایل کوچک‌تر)", "متوسط (پیشنهادی)", "بالا (بهترین کیفیت)")
